@@ -23,6 +23,12 @@ RUN npm run build
 FROM node:24.22.1-alpine3.24 AS runner
 WORKDIR /app
 
+# Alpine base packages ship with HIGH CVEs that are fixed upstream; upgrade
+# only the affected packages (node and npm are untouched).
+# busybox: CVE-2026-140044. openssl (libssl3/libcrypto3): CVE-2026-124709,
+# CVE-2026-107494.
+RUN apk add --no-cache --upgrade busybox busybox-binsh ssl_client libssl3 libcrypto3
+
 # Release identifier baked per image build so Sentry events carry the same
 # release the CI job uploaded source maps for.
 ARG SENTRY_RELEASE=""
