@@ -15,7 +15,7 @@ import {
 
 const router = Router();
 
-const slotsQuerySchema = z.object({
+export const slotsQuerySchema = z.object({
   eventTypeId: z.coerce.number().int().positive("eventTypeId is required"),
   startTime: z
     .string()
@@ -27,6 +27,12 @@ const slotsQuerySchema = z.object({
     .min(1, "endTime is required (ISO 8601)")
     .max(64)
     .refine((v) => !/[\r\n]/.test(v), "endTime must not contain CR/LF"),
+  timeZone: z.string().max(64).default("Europe/Bucharest"),
+});
+
+export const sessionSlotsQuerySchema = z.object({
+  startTime: z.string().min(1).max(64),
+  endTime: z.string().min(1).max(64),
   timeZone: z.string().max(64).default("Europe/Bucharest"),
 });
 
@@ -104,13 +110,7 @@ router.get(
         );
       }
 
-      const queryParse = z
-        .object({
-          startTime: z.string().min(1).max(64),
-          endTime: z.string().min(1).max(64),
-          timeZone: z.string().max(64).default("Europe/Bucharest"),
-        })
-        .safeParse(req.query);
+      const queryParse = sessionSlotsQuerySchema.safeParse(req.query);
 
       if (!queryParse.success) {
         throw createError(

@@ -37,7 +37,7 @@ function pruneEmptyMetadata(
 
 // ─── Validation Schemas ─────────────────────────────────────
 
-const createBookingSchema = z
+export const createBookingSchema = z
   .object({
     /** Optional if you send sessionKey — same mechanism as /api/availability/slots/session/:key */
     sessionKey: z.string().min(1).max(100).optional(),
@@ -76,7 +76,7 @@ const createBookingSchema = z
     },
   );
 
-const rescheduleBookingSchema = z.object({
+export const rescheduleBookingSchema = z.object({
   start: z
     .string()
     .min(1, "New start time is required (ISO 8601 UTC)")
@@ -86,7 +86,7 @@ const rescheduleBookingSchema = z.object({
   reschedulingReason: z.string().max(500).optional(),
 });
 
-const bookingUidSchema = z.object({
+export const bookingUidSchema = z.object({
   uid: z.string().min(1, "Booking UID is required").max(100),
 });
 
