@@ -22,12 +22,12 @@ const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 const FROM_EMAIL = "AstroLumina <onboarding@resend.dev>";
 const ASTROLUMINA_EMAIL = "AstroLumina <contact@astrolumina.ro>";
 
-const emailSchema = z.object({
+export const emailSchema = z.object({
   to: z.string().email("Invalid email address").max(254),
   type: z.enum(["ghid-saturn", "soarele-stralucirea-ta"]),
 });
 
-const emailWithAttachmentsSchema = z.object({
+export const emailWithAttachmentsSchema = z.object({
   to: z.string().email("Invalid email address").max(254),
   subject: z
     .string()
@@ -259,7 +259,7 @@ router.post(
   },
 );
 
-const contactSchema = z.object({
+export const contactSchema = z.object({
   name: z.string().trim().min(2, "Name is required").max(100),
   email: z.string().trim().email("Invalid email address").max(254),
   subject: z

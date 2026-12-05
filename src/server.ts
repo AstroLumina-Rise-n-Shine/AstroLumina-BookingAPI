@@ -7,6 +7,7 @@ import morgan from "morgan";
 import { env } from "./config/env.js";
 import {
   securityHeaders,
+  docsCsp,
   permissionsPolicy,
   originGuard,
   corsMiddleware,
@@ -25,6 +26,7 @@ import bookingsRouter from "./routes/bookings.js";
 import availabilityRouter from "./routes/availability.js";
 import emailRouter from "./routes/email.js";
 import eventsRouter from "./routes/events.js";
+import { createDocsRouter } from "./docs/router.js";
 
 const isProduction = env.NODE_ENV === "production";
 
@@ -43,6 +45,7 @@ app.use(metricsMiddleware);
 // ─── Security ────────────────────────────────────────────────
 app.disable("x-powered-by");
 app.use(securityHeaders);
+app.use(docsCsp);
 app.use(permissionsPolicy);
 app.use(originGuard);
 app.use(corsMiddleware);
@@ -87,6 +90,7 @@ app.use(bookingsRouter);
 app.use(availabilityRouter);
 app.use(emailRouter);
 app.use(eventsRouter);
+app.use(createDocsRouter(env.NODE_ENV));
 
 // ─── Error handling ──────────────────────────────────────────
 app.use(payloadTooLargeHandler);

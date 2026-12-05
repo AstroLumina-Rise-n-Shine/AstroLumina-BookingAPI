@@ -130,3 +130,19 @@ export const strictRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many requests, please try again later" },
 });
+
+// Swagger UI needs inline scripts and styles for its initializer. Relax the
+// CSP only on the docs page; every API route keeps helmet's strict default.
+const DOCS_CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'";
+
+export function docsCsp(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (req.path === "/docs" || req.path.startsWith("/docs/")) {
+    res.setHeader("Content-Security-Policy", DOCS_CONTENT_SECURITY_POLICY);
+  }
+  next();
+}

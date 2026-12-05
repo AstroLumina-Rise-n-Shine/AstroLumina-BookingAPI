@@ -12,7 +12,7 @@ const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 
 const FROM_EMAIL = "AstroLumina <onboarding@resend.dev>";
 
-const attendeeSchema = z.object({
+export const attendeeSchema = z.object({
   eventId: z.string().min(1, "Event ID is required").max(100),
   fullName: z
     .string()
@@ -28,7 +28,7 @@ const attendeeSchema = z.object({
   paymentIntentId: z.coerce.string().max(100).nullable().optional(),
 });
 
-const confirmationSchema = z.object({
+export const confirmationSchema = z.object({
   eventId: z.string().min(1, "Event ID is required").max(100),
   eventTitle: z
     .string()
