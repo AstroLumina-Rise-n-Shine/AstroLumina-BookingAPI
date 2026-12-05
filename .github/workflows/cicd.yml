@@ -168,7 +168,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Semgrep scan (blocking)
-        # Docker image `semgrep/semgrep:1.185.0` instead of pip-installed
+        # Docker image `semgrep/semgrep:1.188.0` instead of pip-installed
         # Semgrep: on GitHub runners the pip `semgrep-core` binary
         # intermittently segfaults (exit code -11) — even pinned and with
         # `--jobs 1` — while the official container's bundled core-binary
@@ -182,11 +182,11 @@ jobs:
             -e SEMGREP_SEND_METRICS=off \
             -v "${{ github.workspace }}:/src" \
             -w /src \
-            semgrep/semgrep:1.185.0 \
+            semgrep/semgrep:1.188.0 \
             semgrep scan --config p/default --error --jobs 1 --sarif --output semgrep.sarif
 
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         with:
           sarif_file: semgrep.sarif
@@ -232,7 +232,7 @@ jobs:
       - name: Trivy repo scan — vuln, secrets, misconfig (blocking)
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0, SHA-pinned (supply-chain safety)
         with:
-          version: v0.76.2
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret,misconfig
@@ -243,7 +243,7 @@ jobs:
           exit-code: "1"
 
       - name: Upload Trivy repo SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         with:
           sarif_file: trivy-fs.sarif
@@ -278,7 +278,7 @@ jobs:
       - name: Trivy image scan (blocking)
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0, SHA-pinned (supply-chain safety)
         with:
-          version: v0.76.2
+          version: v0.77.0
           scan-type: image
           image-ref: booking-api:security-scan
           scanners: vuln,misconfig,secret
@@ -289,7 +289,7 @@ jobs:
           exit-code: "1"
 
       - name: Upload Trivy image SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         with:
           sarif_file: trivy-image.sarif
