@@ -49,6 +49,7 @@
   },
   "allowScripts": {
     "@sentry/node-cpu-profiler": true,
-    "esbuild": true
+    "esbuild": true,
+    "@scarf/scarf@1.4.0": true
   }
 }
