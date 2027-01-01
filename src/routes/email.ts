@@ -104,6 +104,13 @@ function sanitizeAttachmentFilename(fileUrl: string): string {
 async function downloadR2ToLocal(
   fileUrl: string,
 ): Promise<{ tempDir: string; localPath: string }> {
+  // Validate URL is from allowed R2 host to prevent SSRF
+  const allowedHost = new URL(env.R2_BASE_URL).host;
+  const requestUrl = new URL(fileUrl);
+  if (requestUrl.host !== allowedHost) {
+    throw new Error("Invalid URL host: only R2_BASE_URL is allowed");
+  }
+
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "astrolumina-"));
   // Fixed filename — never derived from the URL.
   const localPath = path.join(tempDir, "attachment");
