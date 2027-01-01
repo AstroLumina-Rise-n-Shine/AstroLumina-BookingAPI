@@ -1,7 +1,7 @@
 {
   "name": "astrolumina-booking-api",
   "version": "2.0.0",
-  "description": "Cal.com Booking API for AstroLumina — astrological session scheduling",
+  "description": "Cal.com Booking API for AstroLumina \u2014 astrological session scheduling",
   "main": "dist/server.js",
   "type": "module",
   "engines": {
@@ -21,8 +21,9 @@
   },
   "dependencies": {
     "@prometheus-io/client": "^0.16.1",
-    "@sentry/node": "^10.45.0",
-    "@sentry/profiling-node": "^11.0.0",
+    "@sentry/bundler-plugins": "^11.30.0",
+    "@sentry/node": "^11.30.0",
+    "@sentry/profiling-node": "^11.30.0",
     "axios": "^1.18.0",
     "compression": "^1.8.1",
     "cors": "^2.8.6",
@@ -44,6 +45,7 @@
     "@types/morgan": "^1.9.10",
     "@types/node": "^22.15.0",
     "@types/swagger-ui-express": "^4.1.8",
+    "glob": "15.0.21",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"
   },
@@ -51,5 +53,8 @@
     "@sentry/node-cpu-profiler": true,
     "esbuild": true,
     "@scarf/scarf@1.4.0": true
+  },
+  "overrides": {
+    "glob": "15.0.21"
   }
 }
