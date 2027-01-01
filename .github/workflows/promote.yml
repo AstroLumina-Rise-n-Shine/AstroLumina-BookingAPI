@@ -19,7 +19,7 @@ on:
           - staging
           - production
       version:
-        description: 'Docker image tag (e.g., v20.0.1, or "latest" for auto-detect latest)'
+        description: 'Docker image tag WITHOUT "v" prefix (e.g., 20.0.1, or "latest" for auto-detect latest)'
         required: true
         default: 'latest'
 
@@ -49,7 +49,11 @@ jobs:
             echo "version=$latest" >> $GITHUB_OUTPUT
             echo "Auto-resolved version: $latest"
           else
-            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
+            # Ensure version tag has 'v' prefix for consistency in downstream steps
+            v="${{ inputs.version }}"
+            [[ "$v" == v* ]] || v="v$v"
+            echo "version=$v" >> $GITHUB_OUTPUT
+            echo "Resolved version: $v"
           fi
 
       - name: Check image exists in registry

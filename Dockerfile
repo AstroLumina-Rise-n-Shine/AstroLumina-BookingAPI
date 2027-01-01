@@ -29,11 +29,6 @@ WORKDIR /app
 # CVE-2026-107494.
 RUN apk add --no-cache --upgrade busybox busybox-binsh ssl_client libssl3 libcrypto3
 
-# Release identifier baked per image build so Sentry events carry the same
-# release the CI job uploaded source maps for.
-ARG SENTRY_RELEASE=""
-ENV SENTRY_RELEASE=${SENTRY_RELEASE}
-
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nodejs -u 1001 -G nodejs
 
