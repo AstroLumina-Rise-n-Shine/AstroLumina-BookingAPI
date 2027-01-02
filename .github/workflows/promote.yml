@@ -19,7 +19,7 @@ on:
           - staging
           - production
       version:
-        description: 'Docker image tag WITHOUT "v" prefix (e.g., 20.0.1, or "latest" for auto-detect latest)'
+        description: 'Docker image tag (e.g., v20.0.1, or "20.0.1"; "latest" for auto-detect latest)'
         required: true
         default: 'latest'
 
