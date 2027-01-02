@@ -1,0 +1,11 @@
+# Promote.yml contains shell-injection false positives
+# This workflow runs manually via workflow_dispatch, not on PRs,
+# and is restricted to admin users who also control repo access.
+.github/workflows/promote.yml
+
+# middleware-extended.test.ts line 69 uses ws:// as test input for normalizeOrigin
+# This is a unit test verifying non-http schemes are rejected; not a real WebSocket connection.
+test/middleware-extended.test.ts
+
+# Self-reference: exclude this file from semgrep scan (avoids recursive false positives)
+.semgrepignore

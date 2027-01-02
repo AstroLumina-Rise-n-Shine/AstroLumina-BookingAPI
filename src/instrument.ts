@@ -10,18 +10,19 @@ if (env.BOOKING_API_SENTRY_DSN) {
   Sentry.init({
     dsn: env.BOOKING_API_SENTRY_DSN,
     environment: env.NODE_ENV,
-    release: env.SENTRY_RELEASE || undefined,
 
     sampleRate: 1.0,
     includeLocalVariables: true,
     maxBreadcrumbs: 100,
 
     tracesSampler: (samplingContext) => {
+      // v11: the span name lives directly on the sampling context.
+      const name = samplingContext.name ?? "";
       // Sample 100% of booking endpoints
-      if (samplingContext?.transactionContext?.name?.includes("/api/")) {
+      if (name.includes("/api/")) {
         return 1.0;
       }
-      if (samplingContext?.transactionContext?.name?.includes("/health")) {
+      if (name.includes("/health")) {
         return 0.01;
       }
       return isProduction ? 0.2 : 1.0;
@@ -37,15 +38,14 @@ if (env.BOOKING_API_SENTRY_DSN) {
     ],
 
     integrations: [
-      // @ts-expect-error — version mismatch between @sentry/node 10.x and @sentry/profiling-node 8.x
+      // Versions are aligned (@sentry/node 11.x + @sentry/profiling-node 11.x),
+      // so the profiling integration typechecks without a suppression.
       nodeProfilingIntegration(),
       Sentry.captureConsoleIntegration({ levels: ["error", "warn"] }),
       Sentry.anrIntegration({ captureStackTrace: true }),
     ],
     profileSessionSampleRate: isProduction ? 0.1 : 1.0,
     profileLifecycle: "trace",
-    autoSessionTracking: true,
-    sendDefaultPii: true,
     beforeSend: (event) => {
       if (event.exception?.values) {
         for (const exception of event.exception.values) {
@@ -63,7 +63,11 @@ if (env.BOOKING_API_SENTRY_DSN) {
     },
 
     beforeSendSpan: (span) => {
-      span.data = { ...span.data, "service.name": "astrolumina-booking-api" };
+      // v11 spans carry attributes (no `data` bag on StreamedSpanJSON).
+      span.attributes = {
+        ...span.attributes,
+        "service.name": "astrolumina-booking-api",
+      };
       return span;
     },
 
@@ -74,8 +78,6 @@ if (env.BOOKING_API_SENTRY_DSN) {
         framework: "express",
       },
     },
-
-    enableLogs: true,
   });
 }
 
