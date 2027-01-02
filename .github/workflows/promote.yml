@@ -19,12 +19,13 @@ on:
           - staging
           - production
       version:
-        description: 'Docker image tag (e.g., v20.0.1, or "20.0.1"; "latest" for auto-detect latest)'
+        description: 'Docker image tag (X.Y.Z, optionally prefixed with v; latest selects the newest repository tag)'
         required: true
         default: 'latest'
 
 permissions:
   contents: read
+  packages: read
 
 env:
   NODE_VERSION: "24.22.1"
@@ -40,65 +41,79 @@ jobs:
       version: ${{ steps.resolve_version.outputs.version }}
       version_exists: ${{ steps.check_image.outputs.exists }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
       - name: Resolve version tag
         id: resolve_version
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
         run: |
-          if [[ "${{ inputs.version }}" == "latest" ]]; then
-            # Fetch latest tag from this repo
-            latest=$(git describe --tags --abbrev=0 2>/dev/null || echo "v20.0.0")
-            echo "version=$latest" >> $GITHUB_OUTPUT
-            echo "Auto-resolved version: $latest"
-          else
-            # Ensure version tag has 'v' prefix for consistency in downstream steps
-            v="${{ inputs.version }}"
-            [[ "$v" == v* ]] || v="v$v"
-            echo "version=$v" >> $GITHUB_OUTPUT
-            echo "Resolved version: $v"
+          raw="$VERSION_INPUT"
+          if [[ "$raw" == "latest" ]]; then
+            raw=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)
+            if [[ -z "$raw" ]]; then
+              echo "ERROR: no version tags found in this repository."
+              exit 1
+            fi
           fi
+          raw="${raw#v}"
+          if [[ ! "$raw" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "ERROR: version must be X.Y.Z, optionally prefixed with v; received '$VERSION_INPUT'."
+            exit 1
+          fi
+          echo "version=$raw" >> "$GITHUB_OUTPUT"
+          echo "Resolved Docker image tag: $raw"
 
       - name: Check image exists in registry
         id: check_image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_OWNER: ${{ github.repository_owner }}
+          PACKAGE_NAME: ${{ github.event.repository.name }}
+          IMAGE_TAG: ${{ steps.resolve_version.outputs.version }}
         run: |
-          IMAGE="ghcr.io/${{ github.repository }}:${{ steps.resolve_version.outputs.version }}"
-          echo "Checking: $IMAGE"
-          # Use GitHub API to check if image tag exists
-          if gh api \
-            --silent \
-            --fail \
-            -H "Accept: application/vnd.github+json" \
-            /repos/${{ github.repository }}/packages/container/${{ github.event.repository.name }}/versions \
-            2>/dev/null | grep -q "$(echo ${{ steps.resolve_version.outputs.version }} | sed 's/^v//')"; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-            echo "Image tag exists in registry"
+          echo "Checking ghcr.io/${PACKAGE_OWNER}/${PACKAGE_NAME}:${IMAGE_TAG}"
+          tags=$(gh api --paginate \
+            "/orgs/${PACKAGE_OWNER}/packages/container/${PACKAGE_NAME}/versions" \
+            --jq '.[].metadata.container.tags[]?')
+          if grep -Fxq "$IMAGE_TAG" <<< "$tags"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Image tag exists in GHCR."
           else
-            echo "exists=false" >> $GITHUB_OUTPUT
-            echo "WARNING: Image tag not found in GHCR, proceeding with promotion anyway"
+            echo "ERROR: image tag ${IMAGE_TAG} not found in GHCR; refusing to promote."
+            exit 1
           fi
+
 
   promote-kubernetes:
     needs: validate
-    if: inputs.environment == 'staging'
+    environment: ${{ inputs.environment }}
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      IMAGE_NAME: astrolumina-bookingapi
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout Kubernetes repo
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AstroLumina-Rise-n-Shine/AstroLumina-Kubernetes
+          ref: main
           token: ${{ secrets.GITOPS_PAT }}
           fetch-depth: 0
 
-      - name: Promote to staging
+      - name: Promote to selected environment
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           # Run the same promotion logic as the automated job, but only for staging
           # and with the user-specified version
           set -e
-          NEW_TAG="${VERSION#v}"
-
-          echo "Promoting booking-api to staging with tag v${NEW_TAG}"
+          echo "Promoting booking-api to ${DEPLOY_ENV} with tag ${VERSION}"
 
           python3 - <<'PYEOF'
           import os
@@ -107,9 +122,10 @@ jobs:
 
           svc = os.environ["SVC_NAME"]
           svc_file = os.environ["SVC_FILE"]
-          new_tag = os.environ["NEW_TAG"]
+          new_tag = os.environ["VERSION"]
 
-          live_path = "staging/53-live-services.yaml"
+          deploy_env = os.environ["DEPLOY_ENV"]
+          live_path = f"{deploy_env}/53-live-services.yaml"
           raw = open(live_path).read()
           docs = [d for d in yaml.safe_load_all(raw) if d]
 
@@ -127,17 +143,20 @@ jobs:
           idle = "green" if live == "blue" else "blue"
 
           # Update idle-color deployment
-          dep_path = f"staging/{idle}/{svc_file}"
+          dep_path = f"{deploy_env}/{idle}/{svc_file}"
           dep_txt = open(dep_path).read()
           dep = yaml.safe_load(dep_txt)
           if dep["spec"]["template"]["metadata"]["labels"].get("variant") != idle:
               raise SystemExit(f"{dep_path} does not look like the {idle} variant")
 
           containers = dep["spec"]["template"]["spec"]["containers"]
-          if len(containers) != 1 or ":" not in containers[0]["image"]:
-              raise SystemExit(f"unexpected containers layout in {dep_path}")
+          image_name = os.environ["IMAGE_NAME"]
+          image_prefix = f"ghcr.io/astrolumina-rise-n-shine/{image_name}:"
+          matches = [container for container in containers if container.get("image", "").startswith(image_prefix)]
+          if len(matches) != 1:
+              raise SystemExit(f"expected exactly one {image_name} container in {dep_path}, found {len(matches)}")
 
-          dep_new, n = re.subn(r"(?m)^([ \t]*image: \S+:).*$", r"\g<1>" + new_tag, dep_txt)
+          dep_new, n = re.subn(rf"(?m)^([ \t]*image: ghcr\.io/astrolumina-rise-n-shine/{re.escape(image_name)}:).*\s*$", r"\g<1>" + new_tag, dep_txt)
           if n != 1:
               raise SystemExit(f"expected 1 image line in {dep_path}, found {n}")
 
@@ -151,7 +170,7 @@ jobs:
 
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"IDLE_COLOR={idle}\nNEW_TAG={new_tag}\n")
-          print(f"Promoted {svc} to v{new_tag} on {idle} (was live: {live})")
+          print(f"Promoted {svc} to {new_tag} on {idle} (was live: {live})")
           PYEOF
 
       - name: Commit and open promotion PR
@@ -160,52 +179,55 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          BRANCH="promote/${{ env.SVC_NAME }}-${{ env.NEW_TAG }}"
+          BRANCH="promote/${SVC_NAME}-${DEPLOY_ENV}-${VERSION}"
 
           git checkout -B "$BRANCH"
-          git add "staging/${IDLE_COLOR}/${SVC_FILE}" staging/53-live-services.yaml
+          git add "$DEPLOY_ENV/${IDLE_COLOR}/${SVC_FILE}" "$DEPLOY_ENV/53-live-services.yaml"
 
           if git diff --cached --quiet; then
             echo "Kubernetes update repo: nothing to commit"
           else
-            git commit -m "staging: promote ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }} on ${{ env.IDLE_COLOR }} and flip live"
+            git commit -m "$DEPLOY_ENV: promote $SVC_NAME to $NEW_TAG on $IDLE_COLOR and flip live"
           fi
 
           if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
             echo "Kubernetes update repo: no changes vs main, skipping PR"
           else
-            git push -u -f origin "$BRANCH"
+            git push -u --force-with-lease origin "$BRANCH"
             if gh pr view "$BRANCH" --json number -q .number >/dev/null 2>&1; then
               echo "PR already exists for $BRANCH"
             else
               gh pr create --base main --head "$BRANCH" \
-                --title "staging: promote ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }}" \
-                --body "Manual promotion of ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }} on ${{ env.IDLE_COLOR }}. Merge to deploy to staging."
+                --title "$DEPLOY_ENV: promote $SVC_NAME to $NEW_TAG" \
+                --body "Manual promotion of $SVC_NAME to $NEW_TAG on $IDLE_COLOR in $DEPLOY_ENV. Merge to deploy."
             fi
           fi
 
   promote-helm:
     needs: validate
-    if: inputs.environment == 'staging'
+    environment: ${{ inputs.environment }}
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      IMAGE_NAME: astrolumina-bookingapi
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout Helm repo
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AstroLumina-Rise-n-Shine/AstroLumina-Helm
+          ref: main
           token: ${{ secrets.GITOPS_PAT }}
           fetch-depth: 0
 
-      - name: Promote to staging via Helm values
+      - name: Promote via Helm values
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -e
-          NEW_TAG="${VERSION#v}"
-
-          echo "Promoting booking-api Helm values to staging with tag v${NEW_TAG}"
+          echo "Promoting booking-api Helm values to ${DEPLOY_ENV} with tag ${VERSION}"
 
           python3 - <<'PYEOF'
           import os
@@ -213,9 +235,10 @@ jobs:
           import yaml
 
           svc = os.environ["SVC_NAME"]
-          new_tag = os.environ["NEW_TAG"]
+          new_tag = os.environ["VERSION"]
 
-          helm_path = "charts/astrolumina/values-staging.yaml"
+          deploy_env = os.environ["DEPLOY_ENV"]
+          helm_path = f"charts/astrolumina/values-{deploy_env}.yaml"
           helm_txt = open(helm_path).read()
           vals = yaml.safe_load(helm_txt)
 
@@ -232,7 +255,7 @@ jobs:
           if tgt is None:
               raise SystemExit(f"{svc} key not found under liveColors")
 
-          flipped, n = re.subn(f"^    {svc}: {live}\b(.*)$", f"    {svc}: {idle}\g<1>", hlines[tgt])
+          flipped, n = re.subn(rf"^    {re.escape(svc)}: {re.escape(live)}\b(.*)$", rf"    {svc}: {idle}\g<1>", hlines[tgt])
           if n != 1:
             raise SystemExit(f"liveColors line mismatch")
           hlines[tgt] = flipped
@@ -248,7 +271,7 @@ jobs:
           hlines[tgt] = f"    {svc}: {new_tag}\n"
           open(helm_path, "w").write("".join(hlines))
 
-          print(f"Promoted Helm values {svc} to v{new_tag} on {idle} (was live: {live})")
+          print(f"Promoted Helm values {svc} to {new_tag} on {idle} (was live: {live})")
           PYEOF
 
       - name: Commit and open promotion PR
@@ -257,52 +280,55 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          BRANCH="promote/${{ env.SVC_NAME }}-${{ env.NEW_TAG }}"
+          BRANCH="promote/${SVC_NAME}-${DEPLOY_ENV}-${VERSION}"
 
           git checkout -B "$BRANCH"
-          git add charts/astrolumina/values-staging.yaml
+          git add "charts/astrolumina/values-${DEPLOY_ENV}.yaml"
 
           if git diff --cached --quiet; then
             echo "Helm update repo: nothing to commit"
           else
-            git commit -m "staging: promote ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }} on ${{ env.IDLE_COLOR }} and flip live"
+            git commit -m "$DEPLOY_ENV: promote $SVC_NAME to $NEW_TAG on $IDLE_COLOR and flip live"
           fi
 
           if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
             echo "Helm update repo: no changes vs main, skipping PR"
           else
-            git push -u -f origin "$BRANCH"
+            git push -u --force-with-lease origin "$BRANCH"
             if gh pr view "$BRANCH" --json number -q .number >/dev/null 2>&1; then
               echo "PR already exists for $BRANCH"
             else
               gh pr create --base main --head "$BRANCH" \
-                --title "staging: promote ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }}" \
-                --body "Manual promotion of ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }} on ${{ env.IDLE_COLOR }}. Merge to deploy to staging."
+                --title "$DEPLOY_ENV: promote $SVC_NAME to $NEW_TAG" \
+                --body "Manual promotion of $SVC_NAME to $NEW_TAG on $IDLE_COLOR in $DEPLOY_ENV. Merge to deploy."
             fi
           fi
 
   promote-compose:
     needs: validate
-    if: inputs.environment == 'staging'
+    environment: ${{ inputs.environment }}
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      IMAGE_NAME: astrolumina-bookingapi
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout DockerCompose repo
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AstroLumina-Rise-n-Shine/AstroLumina-DockerCompose
+          ref: main
           token: ${{ secrets.GITOPS_PAT }}
           fetch-depth: 0
 
-      - name: Promote to staging via Docker Compose routes
+      - name: Promote via Docker Compose routes
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           set -e
-          NEW_TAG="${VERSION#v}"
-
-          echo "Promoting Docker Compose routes to staging with tag v${NEW_TAG}"
+          echo "Promoting Docker Compose routes to ${DEPLOY_ENV} with tag ${VERSION}"
 
           python3 - <<'PYEOF'
           import os
@@ -313,9 +339,10 @@ jobs:
           svc_file = os.environ["SVC_FILE"]
           router = os.environ["ROUTER"]
           tag_prefix = os.environ["TAG_PREFIX"]
-          new_tag = os.environ["NEW_TAG"]
+          new_tag = os.environ["VERSION"]
 
-          routes_path = "staging/traefik/dynamic/routes.yml"
+          deploy_env = os.environ["DEPLOY_ENV"]
+          routes_path = f"{deploy_env}/traefik/dynamic/routes.yml"
           routes_txt = open(routes_path).read()
           routers = yaml.safe_load(routes_txt)["http"]["routers"]
 
@@ -339,7 +366,7 @@ jobs:
           open(routes_path, "w").write(routes_new)
 
           # Update versions.env
-          venv_path = "staging/versions.env"
+          venv_path = f"{deploy_env}/versions.env"
           key = f"{tag_prefix}_{idle.upper()}_DOCKER_IMAGE_TAG="
           vlines = open(venv_path).read().splitlines(keepends=True)
           hit = next((i for i, l in enumerate(vlines) if l.startswith(key)), None)
@@ -348,7 +375,7 @@ jobs:
           vlines[hit] = f"{key}{new_tag}\n"
           open(venv_path, "w").write("".join(vlines))
 
-          print(f"Promoted Compose routes {svc} to v{new_tag} on {idle} (was live: {live})")
+          print(f"Promoted Compose routes {svc} to {new_tag} on {idle} (was live: {live})")
           PYEOF
 
       - name: Commit and open promotion PR
@@ -357,40 +384,26 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          BRANCH="promote/${{ env.SVC_NAME }}-${{ env.NEW_TAG }}"
+          BRANCH="promote/${SVC_NAME}-${DEPLOY_ENV}-${VERSION}"
 
           git checkout -B "$BRANCH"
-          git add staging/versions.env staging/traefik/dynamic/routes.yml
+          git add "$DEPLOY_ENV/versions.env" "$DEPLOY_ENV/traefik/dynamic/routes.yml"
 
           if git diff --cached --quiet; then
             echo "DockerCompose update repo: nothing to commit"
           else
-            git commit -m "staging: promote ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }} on ${{ env.IDLE_COLOR }} and flip live"
+            git commit -m "$DEPLOY_ENV: promote $SVC_NAME to $NEW_TAG on $IDLE_COLOR and flip live"
           fi
 
           if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
             echo "DockerCompose update repo: no changes vs main, skipping PR"
           else
-            git push -u -f origin "$BRANCH"
+            git push -u --force-with-lease origin "$BRANCH"
             if gh pr view "$BRANCH" --json number -q .number >/dev/null 2>&1; then
               echo "PR already exists for $BRANCH"
             else
               gh pr create --base main --head "$BRANCH" \
-                --title "staging: promote ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }}" \
-                --body "Manual promotion of ${{ env.SVC_NAME }} to v${{ env.NEW_TAG }} on ${{ env.IDLE_COLOR }}. Merge to deploy to staging."
+                --title "$DEPLOY_ENV: promote $SVC_NAME to $NEW_TAG" \
+                --body "Manual promotion of $SVC_NAME to $NEW_TAG on $IDLE_COLOR in $DEPLOY_ENV. Merge to deploy."
             fi
           fi
-
-  promote-production:
-    needs: validate
-    if: inputs.environment == 'production'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Echo production promotion notice
-        run: |
-          echo "Production promotion is currently not supported via workflow_dispatch."
-          echo "To promote to production, merge a PR manually or open a PR targeting production branches."
-          echo "This workflow has been intentionally designed to require manual review for production changes."
-          exit 1
